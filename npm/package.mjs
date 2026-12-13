@@ -33,6 +33,11 @@ for (const [target, { os, cpu, label }] of Object.entries(targets)) {
   mkdirSync(to, { recursive: true });
   copyFileSync(join(from, executable), join(to, executable));
   chmodSync(join(to, executable), 0o755);
+  const companions = os === "linux" ? ["ffmpeg-vaapi"] : [];
+  for (const file of companions) {
+    copyFileSync(join(from, file), join(to, file));
+    chmodSync(join(to, file), 0o755);
+  }
   copyFileSync(join(from, "COPYING.GPLv2"), join(to, "LICENSE"));
   const name = `@clayzo/ffmpeg-${target}`;
   const manifest = {
@@ -44,7 +49,7 @@ for (const [target, { os, cpu, label }] of Object.entries(targets)) {
     homepage: repository,
     os: [os],
     cpu: [cpu],
-    files: [executable, "LICENSE", "README.md"],
+    files: [executable, ...companions, "LICENSE", "README.md"],
     // Yarn's Plug'n'Play keeps packages zipped; a binary has to be on disk.
     preferUnplugged: true,
   };
@@ -56,6 +61,8 @@ for (const [target, { os, cpu, label }] of Object.entries(targets)) {
 FFmpeg ${versions.ffmpeg} for ${label}, built for the [clayzo](https://www.npmjs.com/package/clayzo) CLI. clayzo installs it on this platform itself; you don't need to install it.
 
 It holds only what clayzo's exports use: x264 for H.264, libvpx for VP9 with alpha, ProRes 4444, GIF and libwebp for animated WebP with alpha, AAC, libopus and PCM for sound, the decoders for the audio files and footage a document uses (H.264, HEVC, VP8, VP9, AV1 through dav1d, ProRes), and the decoders that verify them. No network access, devices or system libraries beyond the operating system's own.
+
+${os === "darwin" ? "H.264 also supports the VideoToolbox framework included with macOS." : os === "win32" ? "H.264 also supports Windows Media Foundation with a compatible hardware encoder." : "The main executable is static. The optional ffmpeg-vaapi encoder uses glibc, libva and a compatible graphics driver. Neither is required for software encoding."}
 
 | Component | Version | License |
 | --- | --- | --- |

@@ -67,7 +67,8 @@ case $target in
     cc="clang -arch $arch -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
     x264_host=$([ "$arch" = arm64 ] && echo aarch64-apple-darwin || echo x86_64-apple-darwin)
     vpx_target=$([ "$arch" = arm64 ] && echo arm64-darwin20-gcc || echo x86_64-darwin20-gcc)
-    ff_target=(--target-os=darwin --arch="$arch" --enable-cross-compile --cc="$cc")
+    ff_target=(--target-os=darwin --arch="$arch" --enable-cross-compile --cc="$cc"
+      --enable-videotoolbox --enable-encoder=h264_videotoolbox)
     meson_system=darwin
     ldflags=""
     extra_libs=""
@@ -75,6 +76,26 @@ case $target in
   linux-x64 | linux-arm64)
     arch=$([ "$target" = linux-x64 ] && echo x86_64 || echo aarch64)
     [ "$(uname -m)" = "$arch" ] || { echo "$target builds natively on $arch" >&2; exit 1; }
+    if [ "${3:-}" = vaapi ]; then
+      build=$build/vaapi
+      src=$(source_dir ffmpeg)
+      cd "$src"
+      ./configure --disable-autodetect --disable-everything --disable-network \
+        --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-avdevice \
+        --enable-gpl --enable-vaapi --enable-protocol=file,pipe \
+        --enable-demuxer=rawvideo,wav,aiff,mp3,aac,ogg,flac,pcm_f32le,mov,matroska \
+        --enable-muxer=mp4,rawvideo --enable-encoder=h264_vaapi,aac \
+        --enable-decoder=rawvideo,mp3float,aac,alac,flac,vorbis,opus \
+        --enable-decoder=pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be \
+        --enable-decoder=pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_alaw,pcm_mulaw \
+        --enable-parser=h264,aac,mpegaudio,flac,vorbis,opus \
+        --enable-filter=format,hwupload,scale,null,copy,trim,aresample,aformat,anull,atrim,asetpts
+      grep -q '^#define CONFIG_H264_VAAPI_ENCODER 1$' config_components.h
+      grep -q '^#define HAVE_VAAPI_DRM 1$' config.h
+      make -j"$jobs" ffmpeg
+      strip -o "$out/ffmpeg-vaapi" ffmpeg
+      exit 0
+    fi
     cc=gcc
     x264_host=$arch-linux-musl
     vpx_target=$([ "$arch" = x86_64 ] && echo x86_64-linux-gcc || echo arm64-linux-gcc)
@@ -89,7 +110,8 @@ case $target in
     cc=${cross}gcc
     x264_host=x86_64-w64-mingw32
     vpx_target=x86_64-win64-gcc
-    ff_target=(--target-os=mingw32 --arch=x86_64 --enable-cross-compile --cross-prefix="$cross")
+    ff_target=(--target-os=mingw32 --arch=x86_64 --enable-cross-compile --cross-prefix="$cross"
+      --enable-d3d11va --enable-mediafoundation --enable-encoder=h264_mf)
     meson_system=windows
     ldflags="-static -static-libgcc"
     # mingw keeps the stack protector's runtime in libssp.
@@ -237,7 +259,6 @@ src=$(source_dir ffmpeg)
   # for HLG or PQ HDR to SDR, then setparams to tag the result BT.709.
   ./configure \
     --prefix="$prefix" \
-    "${ff_target[@]}" \
     --pkg-config=pkg-config --pkg-config-flags=--static \
     --extra-cflags="-I$prefix/include -fstack-protector-strong" \
     --extra-ldflags="-L$prefix/lib $ldflags" \
@@ -245,6 +266,7 @@ src=$(source_dir ffmpeg)
     ${ff_asm[@]+"${ff_asm[@]}"} \
     --enable-gpl --enable-libx264 --enable-libvpx --enable-libwebp --enable-libopus --enable-libdav1d \
     --disable-autodetect --disable-everything --disable-network \
+    "${ff_target[@]}" \
     --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-avdevice \
     --enable-protocol=file,pipe \
     --enable-demuxer=rawvideo,mov,matroska,gif,webp_anim,image_webp_pipe \
@@ -264,6 +286,17 @@ src=$(source_dir ffmpeg)
     --enable-filter=format,split,palettegen,paletteuse,scale,null,copy,fps,setpts,trim \
     --enable-filter=lut3d,colorspace,setparams,transpose,hflip,vflip,rotate \
     --enable-filter=aresample,aformat,anull,atrim,asetpts
+  if [ "$meson_system" = windows ]; then
+    grep -q '^#define CONFIG_H264_MF_ENCODER 1$' config_components.h || {
+      echo 'missing H.264 Media Foundation encoder' >&2
+      exit 1
+    }
+  elif [ "$meson_system" = darwin ]; then
+    grep -q '^#define CONFIG_H264_VIDEOTOOLBOX_ENCODER 1$' config_components.h || {
+      echo 'missing H.264 VideoToolbox encoder' >&2
+      exit 1
+    }
+  fi
   make -j"$jobs"
 )
 
