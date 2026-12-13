@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - run: ./fetch-sources.sh downloads
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -42,6 +44,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: sources
@@ -58,6 +62,14 @@ jobs:
           docker build -t ffmpeg-build -f "docker/${{ matrix.image }}.Dockerfile" docker
           docker run --rm -e FFMPEG_DOWNLOADS=/src/downloads -v "$PWD:/src" -w /src ffmpeg-build \
             ./build.sh "${{ matrix.target }}" /src/work
+      - name: Build and check the Linux VAAPI companion
+        if: matrix.image == 'linux'
+        run: |
+          docker build -t ffmpeg-vaapi -f docker/vaapi.Dockerfile docker
+          docker run --rm -e FFMPEG_DOWNLOADS=/src/downloads -v "$PWD:/src" -w /src ffmpeg-vaapi \
+            ./build.sh "${{ matrix.target }}" /src/work vaapi
+          docker run --rm -v "$PWD:/src:ro" -w /src ffmpeg-vaapi \
+            bash smoke-hardware.sh "work/out/${{ matrix.target }}/ffmpeg-vaapi"
       - name: Smoke test
         if: matrix.target != 'win32-x64'
         run: |
@@ -79,12 +91,16 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: build-win32-x64
           path: build
       - shell: bash
-        run: ./smoke-test.sh build/ffmpeg.exe
+        run: |
+          ./smoke-test.sh build/ffmpeg.exe
+          bash smoke-hardware.sh build/ffmpeg.exe
 
   release:
     name: Release and publish
@@ -96,6 +112,8 @@ jobs:
       id-token: write # npm provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: build-*
@@ -107,6 +125,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24
+          package-manager-cache: false
           registry-url: https://registry.npmjs.org
       - name: Package
         run: |

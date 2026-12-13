@@ -44,7 +44,38 @@ encode out.gif -filter_complex \
   -loop 0
 encode out.webp -c:v libwebp_anim -lossless 0 -quality 85 -pix_fmt yuva420p -loop 0
 
-for name in out.mp4 out.webm out.mov out.gif out.webp; do
+outputs=(out.mp4 out.webm out.mov out.gif out.webp)
+if [ "$(uname -s)" = Darwin ]; then
+  encoders=$(ff -encoders)
+  grep -qw h264_videotoolbox <<< "$encoders" || { echo 'missing VideoToolbox encoder' >&2; exit 1; }
+  libraries=$(otool -L "$ffmpeg")
+  if tail -n +2 <<< "$libraries" | grep -Ev '^[[:space:]]+/(System/Library/|usr/lib/)'; then
+    echo 'unexpected non-system dependency' >&2
+    exit 1
+  fi
+  probe_apple() {
+    head -c $((256 * 144 * 3 / 2)) /dev/zero | ff -f rawvideo -pixel_format yuv420p -video_size 256x144 -framerate 30 \
+      -i pipe:0 -c:v h264_videotoolbox "$@" -profile:v high -pix_fmt yuv420p -frames:v 1 -f rawvideo pipe:1 \
+      > "$work/probe.h264" 2> "$work/probe.log" && test -s "$work/probe.h264"
+  }
+  apple_rate=(-q:v 56)
+  if ! probe_apple "${apple_rate[@]}"; then
+    apple_rate=(-b:v 500000)
+    if ! probe_apple "${apple_rate[@]}"; then apple_rate=(); fi
+  fi
+  if [ "${#apple_rate[@]}" -gt 0 ]; then
+    encode apple.mp4 -c:v h264_videotoolbox "${apple_rate[@]}" -profile:v high -pix_fmt yuv420p -movflags +faststart
+    outputs+=(apple.mp4)
+  elif [ "${REQUIRE_VIDEOTOOLBOX:-0}" = 1 ]; then
+    cat "$work/probe.log" >&2
+    echo 'VideoToolbox hardware probe failed' >&2
+    exit 1
+  else
+    echo 'VideoToolbox compiled in; hardware unavailable on this runner, using x264'
+  fi
+fi
+
+for name in "${outputs[@]}"; do
   decoder=()
   [ "$name" = out.webm ] && decoder=(-c:v libvpx-vp9)
   ff ${decoder[@]+"${decoder[@]}"} -i "$work/$name" -map 0:v:0 -f rawvideo -pix_fmt rgba -fps_mode passthrough "$work/$name.rgba"
